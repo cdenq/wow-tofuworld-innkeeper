@@ -1,0 +1,2 @@
+# Tofu Worldview: Kreemo's menu parser (src/tofu_innkeeper_menu.cpp) includes <fkYAML/node.hpp>, the header-only YAML library in the core's deps/fkYAML. The core only adds that include path for the map tools, so add it to the static modules target here. modules/CMakeLists.txt includes this file (named after the module folder) after it creates the modules target.
+target_include_directories(modules PRIVATE "${CMAKE_SOURCE_DIR}/deps/fkYAML")

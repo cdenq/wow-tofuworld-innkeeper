@@ -1,0 +1,62 @@
+# Kreemo <Innkeeper> menu (mod-tofu-innkeeper, Tofu Worldview).
+# Live copy: configs/modules/tofu_innkeeper_menu.yml (conf key TofuInnkeeper.MenuFile). Edit it, then type .reload config in game (or reload config at the worldserver console); Server.log shows "TofuInnkeeper: reloaded menu from ..." and any skipped entries as "TofuInnkeeper:" warnings. If the file is missing or broken at a reload, the previous menu stays.
+#
+# Kreemo's first page always starts with his stock buttons (Trick or Treat! during Hallow's End, Make this inn your home., Let me browse your goods.); the entries below follow them.
+# Each entry is one button, written "Label": value, in the order the buttons appear. The format is the A.R.T.H.A.S menu format (pocketportal_menu.yml) plus a long form.
+#
+# Short forms (the same as A.R.T.H.A.S):
+#   Teleport:  "Label": [map, x, y, z, orientation]          icon 2 (flight marker)
+#              "Label": [map, x, y, z, orientation, icon]    any icon 0 to 20 except 14 and 15
+#   Page:      "Label":                                      then its buttons, indented under it, as a list; the page text is the label
+#   Empty:     "Label":                                      with nothing under it (or "Label": {}): a page with only Back
+#
+# Long form: a mapping with any of these keys.
+#   text:         paragraph at the top of the page the button opens (default: the label). $B is a line break, $n the player's name, $c the class, $r the race.
+#   menu:         the page's buttons, indented under it, as a list of entries.
+#   icon:         button icon 0 to 20 except 14 and 15 (default 0 chat bubble on a page, 1 bag on a vendor button, 2 flight marker on a teleport). 3 book, 4 and 5 cogwheel, 6 coin bag, 7 talk, 8 tabard, 9 crossed swords, 10 dot.
+#   teleport:     [map, x, y, z, orientation]. The button teleports the player and closes the menu; text and menu are ignored.
+#   hide_within:  yards (teleports only, default 0 = always shown). The button is hidden from players on the destination map within this distance of the destination.
+#   vendor:       an npc_vendor entry. The button opens that list in Kreemo's vendor window (with his Repair buttons) and closes the menu; text and menu are ignored. Hidden while the list has no items. Not with teleport.
+#
+# Back is added at the bottom of every page except the first and returns one level up (label: TofuInnkeeper.BackLabel in tofu_innkeeper.conf). Do not write it.
+# Put every label and text in double quotes (inside them, write a double quote as \"). Indent with spaces, never tabs.
+# Limits: 99 entries in total; 29 buttons on the first page, 31 on every other page.
+# Coordinates: stand on the spot in game and type .gps (map is "Map:", orientation is "Orientation:").
+
+# Every vendor-bought arrow and bullet for levels 1 to 80 at stock prices (npc_vendor list 900043, custom SQL tofu_2026_11_22_06_kreemo_ammo_vendor in wow-tofuworld-internal).
+- "Let me see your in-stock ammunition.": { vendor: 900043 }
+
+# The upper floor of the GM Island building, the same spot as the A.R.T.H.A.S Guild Hub button. Hidden at the hub, where Kreemo stands.
+- "Guild Hub": { teleport: [1, 16228.407, 16306.691, 29.263594, 6.263572], hide_within: 300 }
+
+- "What's new in Azeroth?":
+    text: "Plenty, friend! The Tofu Worldview and the Tofu Challengers keep me well informed, and a good innkeeper always knows the gossip. What catches your ear?"
+    menu:
+      - "Systems":
+          text: "How the world works around here."
+          menu:
+            - "Playerbots":
+            - "Challenge Mode":
+            - "Individual Progression":
+      - "Content":
+          text: "New treasures to chase, and old ones brought back."
+          menu:
+            - "Pocket Portal":
+            - "Guild House":
+            - "TCG Items":
+            - "Removed Legendaries":
+            - "Auction House":
+            - "Realm First Restored":
+            - "Retail Achievements and Mounts":
+            - "Holiday Control":
+      - "Features":
+          text: "Conveniences the guilds have arranged for travelers like you."
+          menu:
+            - "All Race-Racial-Class Combo":
+            - "Optional DK Starting Zone Skip":
+            - "Dynamic Dungeon Scaling, all to 5->10 people":
+            - "Custom Individual XP Rates":
+            - "Free Mining/Herbalism Tracking":
+            - "Auto-Fishing":
+            - "Flying in Old World":
+            - "No Crafting CDs":

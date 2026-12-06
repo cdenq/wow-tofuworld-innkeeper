@@ -2,11 +2,11 @@
  * wow-tofuworld-innkeeper (deployed as mod-tofu-innkeeper)
  *
  * Kreemo <Innkeeper>, creature entry 900003, ScriptName npc_tofu_innkeeper.
- * Root page: the greeting, the stock innkeeper buttons (bind hearthstone, vendor when the creature has npc_vendor rows, Hallow's End trick-or-treat), then the conf menu nodes.
- * Menu nodes come from TofuInnkeeper.Menu.<id>.<Field> keys in tofu_innkeeper.conf. A dotted id is a child of the id before its last dot (news.systems is a child of news).
- * A node with a Teleport field (map x y z orientation) is a teleport button: clicking it closes the menu and teleports the player; it is hidden from players already within HideWithin yards of the destination.
- * A node with a Vendor field (an npc_vendor entry) is a vendor button: clicking it opens that vendor list (a multivendor list, which needs no creature_template row) in Kreemo's own vendor window, with his Repair buttons; it is hidden while that list has no items.
- * The conf is read at startup and on .reload config, so menus change live without a rebuild or restart.
+ * Root page: the greeting, the stock innkeeper buttons (bind hearthstone, vendor when the creature has npc_vendor rows, Hallow's End trick-or-treat), then the menu buttons.
+ * Menu buttons come from the YAML file tofu_innkeeper_menu.yml in configs/modules (conf key TofuInnkeeper.MenuFile; format at the top of conf/tofu_innkeeper_menu.yml.dist), in file order.
+ * A teleport button closes the menu and teleports the player; it is hidden from players already within hide_within yards of the destination.
+ * A vendor button opens an npc_vendor list (a multivendor list, which needs no creature_template row) in Kreemo's own vendor window, with his Repair buttons; it is hidden while that list has no items.
+ * The conf and the menu file are read at startup and on .reload config, so menus change live without a rebuild or restart. If the menu file is missing or broken at a reload, the previous menu stays.
  * Page text is pushed to the client with SMSG_NPC_TEXT_UPDATE right before each menu is sent, which overwrites the client's cached copy of that text ID, so players never need to delete their Cache folder.
  */
 
@@ -25,16 +25,19 @@
 #include "WorldScript.h"
 #include "WorldSession.h"
 
-#include <algorithm>
-#include <map>
+#include "tofu_innkeeper_menu.h"
+
+#include <fstream>
 #include <memory>
 #include <mutex>
-#include <sstream>
 #include <string>
 #include <vector>
 
 namespace TofuInnkeeper
 {
+    using TofuInnkeeperMenu::Kind;
+    using TofuInnkeeperMenu::Node;
+
     // Stock innkeeper values, from the core's npc_innkeeper script and stock gossip menus.
     constexpr uint32 SPELL_TRICK = 24714;
     constexpr uint32 SPELL_TREAT = 24715;
@@ -45,37 +48,17 @@ namespace TofuInnkeeper
     constexpr uint32 STOCK_INN_OPTION_VENDOR = 2;
     constexpr uint32 STOCK_EVENT_MENU = 342;    // option 0: Hallow's End "Trick or Treat!"
 
-    // Gossip action values. Menu nodes use ACTION_NODE_BASE + node index.
+    // Gossip action values. Menu buttons use ACTION_NODE_BASE + node index.
     constexpr uint32 ACTION_BIND = 1;
     constexpr uint32 ACTION_VENDOR = 2;
     constexpr uint32 ACTION_TRICK = 3;
     constexpr uint32 ACTION_ROOT = 4;
     constexpr uint32 ACTION_NODE_BASE = 100;
 
-    constexpr uint32 MAX_NODES = 99;            // text IDs TextIdBase + 1 to TextIdBase + 99; the root page uses TextIdBase
-    constexpr uint32 MAX_ICON = 20;             // GOSSIP_ICON_CHAT_20
-    constexpr char const* KEY_PREFIX = "TofuInnkeeper.Menu.";
+    constexpr char const* OLD_KEY_PREFIX = "TofuInnkeeper.Menu.";  // menus before 2026-12-06; now ignored
 
-    struct Node
-    {
-        std::string id;
-        std::string label;
-        std::string text;
-        int32 order = 100;
-        uint32 icon = 0;
-        int32 parent = -1;                      // -1 means the root page
-        bool teleport = false;                  // true when the node has a valid Teleport field
-        uint32 mapId = 0;
-        float x = 0.0f;
-        float y = 0.0f;
-        float z = 0.0f;
-        float o = 0.0f;
-        float hideWithin = 0.0f;                // yards; 0 means always shown
-        uint32 vendorEntry = 0;                 // npc_vendor entry opened by a vendor button; 0 means not a vendor button
-        std::vector<uint32> children;           // node indexes, sorted by order then id
-    };
-
-    struct Tree
+    // Conf values and the menu tree, replaced as a whole at every load.
+    struct State
     {
         uint32 generation = 0;
         bool enable = true;
@@ -85,66 +68,111 @@ namespace TofuInnkeeper
         std::string vendorLabel;                // empty means the stock text from menu 9733
         std::string backLabel;
         uint32 textIdBase = 900100;
-        std::vector<Node> nodes;
-        std::vector<uint32> rootChildren;
+        std::shared_ptr<TofuInnkeeperMenu::Tree const> menu;    // never null
     };
 
-    // The live tree. Readers take a copy of the shared pointer under the lock and then use the immutable tree without the lock, so a reload never changes a tree that a gossip handler is reading.
-    std::mutex sTreeLock;
-    std::shared_ptr<Tree const> sTree;
+    // The live state. Readers take a copy of the shared pointer under the lock and then use the immutable state without the lock, so a reload never changes a state that a gossip handler is reading.
+    std::mutex sStateLock;
+    std::shared_ptr<State const> sState;
     uint32 sGeneration = 0;
 
-    std::shared_ptr<Tree const> GetTree()
+    std::shared_ptr<State const> GetState()
     {
-        std::lock_guard<std::mutex> guard(sTreeLock);
-        return sTree;
+        std::lock_guard<std::mutex> guard(sStateLock);
+        return sState;
     }
 
-    uint32 Depth(std::string const& id)
+    std::string MenuPath()
     {
-        return uint32(std::count(id.begin(), id.end(), '.'));
+        std::string file = sConfigMgr->GetOption<std::string>("TofuInnkeeper.MenuFile", "tofu_innkeeper_menu.yml");
+        bool absolute = !file.empty() && (file[0] == '/' || file[0] == '\\' || (file.size() > 1 && file[1] == ':'));
+        return absolute ? file : sConfigMgr->GetConfigPath() + "modules/" + file;
     }
 
-    bool IsValidId(std::string const& id)
+    // Reads the menu file. Returns null when it cannot be used; the caller then keeps the previous menu.
+    std::shared_ptr<TofuInnkeeperMenu::Tree const> LoadMenu(std::string const& path, bool havePrevious, std::size_t& warningCount)
     {
-        if (id.empty() || id.front() == '.' || id.back() == '.' || id.find("..") != std::string::npos)
-            return false;
+        char const* fallback = havePrevious ? "Keeping the previous menu." : "Kreemo shows only his stock buttons.";
 
-        for (char c : id)
+        std::ifstream in(path, std::ios::binary);
+        if (!in)
         {
-            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.';
-            if (!ok)
-                return false;
+            LOG_ERROR("module", "TofuInnkeeper: cannot open the menu file '{}' (conf TofuInnkeeper.MenuFile). {}", path, fallback);
+            return nullptr;
         }
 
-        return true;
+        auto tree = std::make_shared<TofuInnkeeperMenu::Tree>();
+        std::vector<std::string> warnings;
+        std::string error;
+        bool ok = TofuInnkeeperMenu::Parse(in, *tree, warnings, error, [](float x, float y, float z, float o) { return Acore::IsValidMapCoord(x, y, z, o); });
+
+        for (std::string const& warning : warnings)
+            LOG_WARN("module", "TofuInnkeeper: {}: {}", path, warning);
+        warningCount = warnings.size();
+
+        if (!ok)
+        {
+            LOG_ERROR("module", "TofuInnkeeper: {}: {} {}", path, error, fallback);
+            return nullptr;
+        }
+
+        return tree;
     }
 
-    // Parses "map x y z orientation" into the node. Map validity is checked by Player::TeleportTo at click time, because the map store is not loaded yet when the conf is first read.
-    bool ParseTeleport(std::string const& value, Node& node)
+    void Load(bool reload)
     {
-        std::istringstream in(value);
-        uint32 mapId;
-        float x, y, z, o;
-        std::string extra;
-        if (!(in >> mapId >> x >> y >> z >> o) || (in >> extra))
-            return false;
+        auto state = std::make_shared<State>();
 
-        if (!Acore::IsValidMapCoord(x, y, z, o))
-            return false;
+        state->enable = sConfigMgr->GetOption<bool>("TofuInnkeeper.Enable", true);
+        state->hallowsEnd = sConfigMgr->GetOption<bool>("TofuInnkeeper.HallowsEnd", true);
+        state->greeting = sConfigMgr->GetOption<std::string>("TofuInnkeeper.Greeting", "Sigh... these stooopid keeds...");
+        state->innLabel = sConfigMgr->GetOption<std::string>("TofuInnkeeper.InnLabel", "", false);
+        state->vendorLabel = sConfigMgr->GetOption<std::string>("TofuInnkeeper.VendorLabel", "", false);
+        state->backLabel = sConfigMgr->GetOption<std::string>("TofuInnkeeper.BackLabel", "Back");
+        state->textIdBase = sConfigMgr->GetOption<uint32>("TofuInnkeeper.TextIdBase", 900100);
 
-        node.teleport = true;
-        node.mapId = mapId;
-        node.x = x;
-        node.y = y;
-        node.z = z;
-        node.o = o;
-        return true;
+        if (state->backLabel.empty())
+            state->backLabel = "Back";
+
+        std::size_t oldKeys = sConfigMgr->GetKeysByString(OLD_KEY_PREFIX).size();
+        if (oldKeys)
+            LOG_WARN("module", "TofuInnkeeper: tofu_innkeeper.conf still has {} {}* key(s); they are ignored. Menus are now in the file of TofuInnkeeper.MenuFile; delete those lines.", oldKeys, OLD_KEY_PREFIX);
+
+        std::shared_ptr<State const> previous = GetState();
+        std::string const path = MenuPath();
+        std::size_t warnings = 0;
+        state->menu = LoadMenu(path, previous != nullptr, warnings);
+        bool const fresh = state->menu != nullptr;
+        if (!fresh)
+            state->menu = previous ? previous->menu : std::make_shared<TofuInnkeeperMenu::Tree const>();
+
+        {
+            std::lock_guard<std::mutex> guard(sStateLock);
+            state->generation = ++sGeneration;
+            sState = state;
+        }
+
+        if (!fresh)
+            return;
+
+        TofuInnkeeperMenu::Tree const& menu = *state->menu;
+        std::size_t pages = 0, teleports = 0, vendors = 0;
+        for (Node const& node : menu.nodes)
+        {
+            if (node.kind == Kind::Teleport)
+                ++teleports;
+            else if (node.kind == Kind::Vendor)
+                ++vendors;
+            else
+                ++pages;
+        }
+
+        LOG_INFO("module", "TofuInnkeeper: {} menu from {}: {} entries ({} pages, {} teleports, {} vendors, {} on the root page), text IDs {} to {}, {} warning(s).", reload ? "reloaded" : "loaded", path, menu.nodes.size(), pages, teleports, vendors, menu.rootChildren.size(), state->textIdBase, state->textIdBase + uint32(menu.nodes.size()), warnings);
     }
 
     bool IsHiddenFor(Player* player, Node const& node)
     {
-        return node.teleport && node.hideWithin > 0.0f && player->GetMapId() == node.mapId && player->IsWithinDist3d(node.x, node.y, node.z, node.hideWithin);
+        return node.kind == Kind::Teleport && node.hideWithin > 0.0f && player->GetMapId() == node.mapId && player->IsWithinDist3d(node.x, node.y, node.z, node.hideWithin);
     }
 
     // A vendor button needs the vendor flag on the creature (the buy and sell handlers check it) and at least one loaded item in its npc_vendor list.
@@ -161,197 +189,9 @@ namespace TofuInnkeeper
     {
         if (IsHiddenFor(player, node))
             return false;
-        if (node.vendorEntry && !HasVendorList(creature, node.vendorEntry))
+        if (node.kind == Kind::Vendor && !HasVendorList(creature, node.vendorEntry))
             return false;
         return true;
-    }
-
-    void SortChildren(Tree& tree, std::vector<uint32>& children)
-    {
-        std::sort(children.begin(), children.end(), [&tree](uint32 a, uint32 b)
-        {
-            Node const& na = tree.nodes[a];
-            Node const& nb = tree.nodes[b];
-            if (na.order != nb.order)
-                return na.order < nb.order;
-            return na.id < nb.id;
-        });
-    }
-
-    void LoadTree(bool reload)
-    {
-        auto tree = std::make_shared<Tree>();
-
-        tree->enable = sConfigMgr->GetOption<bool>("TofuInnkeeper.Enable", true);
-        tree->hallowsEnd = sConfigMgr->GetOption<bool>("TofuInnkeeper.HallowsEnd", true);
-        tree->greeting = sConfigMgr->GetOption<std::string>("TofuInnkeeper.Greeting", "Sigh... these stooopid keeds...");
-        tree->innLabel = sConfigMgr->GetOption<std::string>("TofuInnkeeper.InnLabel", "", false);
-        tree->vendorLabel = sConfigMgr->GetOption<std::string>("TofuInnkeeper.VendorLabel", "", false);
-        tree->backLabel = sConfigMgr->GetOption<std::string>("TofuInnkeeper.BackLabel", "Back");
-        tree->textIdBase = sConfigMgr->GetOption<uint32>("TofuInnkeeper.TextIdBase", 900100);
-
-        if (tree->backLabel.empty())
-            tree->backLabel = "Back";
-
-        // Collect the node ids from the keys TofuInnkeeper.Menu.<id>.<Field>.
-        std::string const prefix = KEY_PREFIX;
-        std::map<std::string, bool> ids;        // id, has a Label key
-        for (std::string const& key : sConfigMgr->GetKeysByString(prefix))
-        {
-            std::string rest = key.substr(prefix.size());
-            std::size_t dot = rest.rfind('.');
-            if (dot == std::string::npos)
-            {
-                LOG_WARN("module", "TofuInnkeeper: key '{}' has no field name (expected {}<id>.Label, .Text, .Order, .Icon, .Teleport, .HideWithin, or .Vendor). Skipped.", key, prefix);
-                continue;
-            }
-
-            std::string id = rest.substr(0, dot);
-            std::string field = rest.substr(dot + 1);
-
-            if (!IsValidId(id))
-            {
-                LOG_WARN("module", "TofuInnkeeper: key '{}' has an invalid menu id '{}' (letters, digits, and underscores, with dots between levels). Skipped.", key, id);
-                continue;
-            }
-
-            if (field == "Label")
-                ids[id] = true;
-            else if (field == "Text" || field == "Order" || field == "Icon" || field == "Teleport" || field == "HideWithin" || field == "Vendor")
-                ids.emplace(id, false);
-            else
-                LOG_WARN("module", "TofuInnkeeper: key '{}' has an unknown field '{}' (expected Label, Text, Order, Icon, Teleport, HideWithin, or Vendor). Skipped.", key, field);
-        }
-
-        // Parents before children: sort by depth, then by id.
-        std::vector<std::string> sorted;
-        for (auto const& [id, hasLabel] : ids)
-        {
-            if (!hasLabel)
-            {
-                LOG_WARN("module", "TofuInnkeeper: menu '{}' has no {}{}.Label key. Skipped with its submenus.", id, prefix, id);
-                continue;
-            }
-            sorted.push_back(id);
-        }
-
-        std::sort(sorted.begin(), sorted.end(), [](std::string const& a, std::string const& b)
-        {
-            uint32 da = Depth(a);
-            uint32 db = Depth(b);
-            if (da != db)
-                return da < db;
-            return a < b;
-        });
-
-        std::map<std::string, uint32> indexOf;
-        for (std::string const& id : sorted)
-        {
-            int32 parent = -1;
-            std::size_t dot = id.rfind('.');
-            if (dot != std::string::npos)
-            {
-                std::string parentId = id.substr(0, dot);
-                auto itr = indexOf.find(parentId);
-                if (itr == indexOf.end())
-                {
-                    LOG_WARN("module", "TofuInnkeeper: menu '{}' has no parent menu '{}' (missing, skipped, or without a Label). Skipped.", id, parentId);
-                    continue;
-                }
-                parent = int32(itr->second);
-            }
-
-            if (tree->nodes.size() >= MAX_NODES)
-            {
-                LOG_ERROR("module", "TofuInnkeeper: more than {} menus; '{}' and every later menu are skipped.", MAX_NODES, id);
-                break;
-            }
-
-            Node node;
-            node.id = id;
-            node.parent = parent;
-            node.label = sConfigMgr->GetOption<std::string>(prefix + id + ".Label", "", false);
-            node.text = sConfigMgr->GetOption<std::string>(prefix + id + ".Text", "", false);
-            node.order = sConfigMgr->GetOption<int32>(prefix + id + ".Order", 100, false);
-            node.icon = sConfigMgr->GetOption<uint32>(prefix + id + ".Icon", 0, false);
-
-            if (node.label.empty())
-            {
-                LOG_WARN("module", "TofuInnkeeper: menu '{}' has an empty Label. Skipped with its submenus.", id);
-                continue;
-            }
-
-            if (node.icon > MAX_ICON)
-            {
-                LOG_WARN("module", "TofuInnkeeper: menu '{}' has Icon {} (allowed 0 to {}). Using 0.", id, node.icon, MAX_ICON);
-                node.icon = 0;
-            }
-
-            std::string teleport = sConfigMgr->GetOption<std::string>(prefix + id + ".Teleport", "", false);
-            if (!teleport.empty())
-            {
-                if (!ParseTeleport(teleport, node))
-                {
-                    LOG_WARN("module", "TofuInnkeeper: menu '{}' has Teleport '{}' (expected map x y z orientation). Skipped with its submenus.", id, teleport);
-                    continue;
-                }
-
-                node.hideWithin = sConfigMgr->GetOption<float>(prefix + id + ".HideWithin", 0.0f, false);
-                if (!(node.hideWithin >= 0.0f))
-                {
-                    LOG_WARN("module", "TofuInnkeeper: menu '{}' has HideWithin {} (must be 0 or more). Using 0.", id, node.hideWithin);
-                    node.hideWithin = 0.0f;
-                }
-            }
-
-            node.vendorEntry = sConfigMgr->GetOption<uint32>(prefix + id + ".Vendor", 0, false);
-            if (node.vendorEntry && node.teleport)
-            {
-                LOG_WARN("module", "TofuInnkeeper: menu '{}' has both Teleport and Vendor (a button can do only one). Skipped with its submenus.", id);
-                continue;
-            }
-
-            if (parent >= 0 && (tree->nodes[parent].teleport || tree->nodes[parent].vendorEntry))
-            {
-                LOG_WARN("module", "TofuInnkeeper: menu '{}' is under the {} menu '{}', which opens no page. Skipped.", id, tree->nodes[parent].teleport ? "teleport" : "vendor", tree->nodes[parent].id);
-                continue;
-            }
-
-            uint32 index = uint32(tree->nodes.size());
-            indexOf[id] = index;
-            tree->nodes.push_back(node);
-
-            if (parent < 0)
-                tree->rootChildren.push_back(index);
-            else
-                tree->nodes[parent].children.push_back(index);
-        }
-
-        // Sort the buttons on every page and enforce the client's 32-button limit (the root keeps 3 slots for the stock buttons, every other page 1 for Back).
-        SortChildren(*tree, tree->rootChildren);
-        if (tree->rootChildren.size() > GOSSIP_MAX_MENU_ITEMS - 3)
-        {
-            LOG_WARN("module", "TofuInnkeeper: the root page has {} menus; only the first {} are shown.", tree->rootChildren.size(), GOSSIP_MAX_MENU_ITEMS - 3);
-            tree->rootChildren.resize(GOSSIP_MAX_MENU_ITEMS - 3);
-        }
-
-        for (Node& node : tree->nodes)
-        {
-            SortChildren(*tree, node.children);
-            if (node.children.size() > GOSSIP_MAX_MENU_ITEMS - 1)
-            {
-                LOG_WARN("module", "TofuInnkeeper: menu '{}' has {} submenus; only the first {} are shown.", node.id, node.children.size(), GOSSIP_MAX_MENU_ITEMS - 1);
-                node.children.resize(GOSSIP_MAX_MENU_ITEMS - 1);
-            }
-        }
-
-        {
-            std::lock_guard<std::mutex> guard(sTreeLock);
-            tree->generation = ++sGeneration;
-            sTree = tree;
-        }
-
-        LOG_INFO("module", "TofuInnkeeper: {} {} menu node(s) ({} on the root page), text IDs {} to {}.", reload ? "reloaded" : "loaded", tree->nodes.size(), tree->rootChildren.size(), tree->textIdBase, tree->textIdBase + uint32(tree->nodes.size()));
     }
 
     // Overwrites the client's cached copy of textId with the given text (same packet layout as WorldSession::HandleNpcTextQueryOpcode).
@@ -384,47 +224,48 @@ namespace TofuInnkeeper
     }
 
     // index -1 is the root page.
-    void SendPage(Player* player, Creature* creature, Tree const& tree, int32 index)
+    void SendPage(Player* player, Creature* creature, State const& state, int32 index)
     {
         ClearGossipMenuFor(player);
 
-        uint32 const sender = tree.generation;
-        std::vector<uint32> const* children = &tree.rootChildren;
-        std::string text = tree.greeting;
-        uint32 textId = tree.textIdBase;
+        TofuInnkeeperMenu::Tree const& menu = *state.menu;
+        uint32 const sender = state.generation;
+        std::vector<uint32> const* children = &menu.rootChildren;
+        std::string text = state.greeting;
+        uint32 textId = state.textIdBase;
 
         if (index < 0)
         {
-            if (tree.hallowsEnd && IsEventActive(EVENT_HALLOWS_END) && !player->HasAura(SPELL_TRICKED_OR_TREATED))
+            if (state.hallowsEnd && IsEventActive(EVENT_HALLOWS_END) && !player->HasAura(SPELL_TRICKED_OR_TREATED))
                 AddGossipItemFor(player, STOCK_EVENT_MENU, uint32(0), sender, ACTION_TRICK);
 
             if (creature->IsInnkeeper())
             {
-                if (tree.innLabel.empty())
+                if (state.innLabel.empty())
                     AddGossipItemFor(player, STOCK_INN_MENU, STOCK_INN_OPTION_BIND, sender, ACTION_BIND);
                 else
-                    AddGossipItemFor(player, GOSSIP_ICON_INTERACT_2, tree.innLabel, sender, ACTION_BIND);
+                    AddGossipItemFor(player, GOSSIP_ICON_INTERACT_2, state.innLabel, sender, ACTION_BIND);
             }
 
             if (HasVendorItems(creature))
             {
-                if (tree.vendorLabel.empty())
+                if (state.vendorLabel.empty())
                     AddGossipItemFor(player, STOCK_INN_MENU, STOCK_INN_OPTION_VENDOR, sender, ACTION_VENDOR);
                 else
-                    AddGossipItemFor(player, GOSSIP_ICON_VENDOR, tree.vendorLabel, sender, ACTION_VENDOR);
+                    AddGossipItemFor(player, GOSSIP_ICON_VENDOR, state.vendorLabel, sender, ACTION_VENDOR);
             }
         }
         else
         {
-            Node const& node = tree.nodes[index];
+            Node const& node = menu.nodes[index];
             children = &node.children;
             text = node.text.empty() ? node.label : node.text;
-            textId = tree.textIdBase + 1 + uint32(index);
+            textId = state.textIdBase + 1 + uint32(index);
         }
 
         for (uint32 child : *children)
         {
-            Node const& c = tree.nodes[child];
+            Node const& c = menu.nodes[child];
             if (!IsShownTo(player, creature, c))
                 continue;
             AddGossipItemFor(player, c.icon, c.label, sender, ACTION_NODE_BASE + child);
@@ -432,8 +273,8 @@ namespace TofuInnkeeper
 
         if (index >= 0)
         {
-            int32 parent = tree.nodes[index].parent;
-            AddGossipItemFor(player, GOSSIP_ICON_CHAT, tree.backLabel, sender, parent < 0 ? ACTION_ROOT : ACTION_NODE_BASE + uint32(parent));
+            int32 parent = menu.nodes[index].parent;
+            AddGossipItemFor(player, GOSSIP_ICON_CHAT, state.backLabel, sender, parent < 0 ? ACTION_ROOT : ACTION_NODE_BASE + uint32(parent));
         }
 
         SendNpcText(player, textId, text);
@@ -448,12 +289,12 @@ public:
 
     bool OnGossipHello(Player* player, Creature* creature) override
     {
-        auto tree = TofuInnkeeper::GetTree();
-        if (!tree || !tree->enable)
+        auto state = TofuInnkeeper::GetState();
+        if (!state || !state->enable)
             return false;   // core default gossip
 
         player->TalkedToCreature(creature->GetEntry(), creature->GetGUID());
-        TofuInnkeeper::SendPage(player, creature, *tree, -1);
+        TofuInnkeeper::SendPage(player, creature, *state, -1);
         return true;
     }
 
@@ -463,17 +304,17 @@ public:
 
         ClearGossipMenuFor(player);
 
-        auto tree = GetTree();
-        if (!tree || !tree->enable)
+        auto state = GetState();
+        if (!state || !state->enable)
         {
             CloseGossipMenuFor(player);
             return true;
         }
 
         // A menu opened before a .reload config carries the old generation; its node indexes may now point elsewhere, so start over at the root.
-        if (sender != tree->generation)
+        if (sender != state->generation)
         {
-            SendPage(player, creature, *tree, -1);
+            SendPage(player, creature, *state, -1);
             return true;
         }
 
@@ -491,43 +332,45 @@ public:
                 return true;
             case ACTION_TRICK:
                 CloseGossipMenuFor(player);
-                if (tree->hallowsEnd && IsEventActive(EVENT_HALLOWS_END) && !player->HasAura(SPELL_TRICKED_OR_TREATED))
+                if (state->hallowsEnd && IsEventActive(EVENT_HALLOWS_END) && !player->HasAura(SPELL_TRICKED_OR_TREATED))
                 {
                     player->CastSpell(player, SPELL_TRICKED_OR_TREATED, true);
                     creature->CastSpell(player, roll_chance_i(50) ? SPELL_TRICK : SPELL_TREAT, true);
                 }
                 return true;
             case ACTION_ROOT:
-                SendPage(player, creature, *tree, -1);
+                SendPage(player, creature, *state, -1);
                 return true;
             default:
                 break;
         }
 
-        if (action >= ACTION_NODE_BASE && action - ACTION_NODE_BASE < tree->nodes.size())
+        TofuInnkeeperMenu::Tree const& menu = *state->menu;
+        if (action < ACTION_NODE_BASE || action - ACTION_NODE_BASE >= menu.nodes.size())
         {
-            Node const& node = tree->nodes[action - ACTION_NODE_BASE];
-            if (node.teleport)
-            {
+            SendPage(player, creature, *state, -1);
+            return true;
+        }
+
+        uint32 const index = action - ACTION_NODE_BASE;
+        Node const& node = menu.nodes[index];
+        switch (node.kind)
+        {
+            case Kind::Teleport:
                 CloseGossipMenuFor(player);
                 if (!IsHiddenFor(player, node) && !player->TeleportTo(node.mapId, node.x, node.y, node.z, node.o))
-                    LOG_WARN("module", "TofuInnkeeper: teleport '{}' to map {} ({}, {}, {}) failed for {}.", node.id, node.mapId, node.x, node.y, node.z, player->GetName());
+                    LOG_WARN("module", "TofuInnkeeper: teleport '{}' to map {} ({}, {}, {}) failed for {}.", node.path, node.mapId, node.x, node.y, node.z, player->GetName());
                 return true;
-            }
-
-            if (node.vendorEntry)
-            {
+            case Kind::Vendor:
                 CloseGossipMenuFor(player);
                 if (HasVendorList(creature, node.vendorEntry))
                     player->GetSession()->SendListInventory(creature->GetGUID(), node.vendorEntry);
                 return true;
-            }
-
-            SendPage(player, creature, *tree, int32(action - ACTION_NODE_BASE));
+            case Kind::Page:
+                break;
         }
-        else
-            SendPage(player, creature, *tree, -1);
 
+        SendPage(player, creature, *state, int32(index));
         return true;
     }
 };
@@ -539,7 +382,7 @@ public:
 
     void OnAfterConfigLoad(bool reload) override
     {
-        TofuInnkeeper::LoadTree(reload);
+        TofuInnkeeper::Load(reload);
     }
 };
 

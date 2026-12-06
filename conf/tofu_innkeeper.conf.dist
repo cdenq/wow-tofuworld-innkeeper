@@ -3,7 +3,7 @@
 ###################################################################################################
 # wow-tofuworld-innkeeper (mod-tofu-innkeeper)
 #
-# Kreemo <Innkeeper>, creature entry 900003. Every key here is read at startup and again on .reload config (in-game chat or the worldserver console), so edits go live without a rebuild or restart, and players never need to delete their Cache folder.
+# Kreemo <Innkeeper>, creature entry 900003. His menu buttons are in the YAML file named by TofuInnkeeper.MenuFile. Every key here and the menu file are read at startup and again on .reload config (in-game chat or the worldserver console), so edits go live without a rebuild or restart, and players never need to delete their Cache folder.
 #
 # Text rules (the core's conf parser): one value per line; every double quote inside a value is removed, so write dialogue with single quotes only; $n is the player's name, $c the class, $r the race, $B a line break.
 ###################################################################################################
@@ -33,114 +33,20 @@ TofuInnkeeper.InnLabel = ""
 TofuInnkeeper.VendorLabel = ""
 
 #    TofuInnkeeper.BackLabel
-#        Description: Label of the button that returns to the previous page.
+#        Description: Label of the button that returns to the previous page (added at the bottom of every menu page except the first).
 #        Default:     "Back"
 
 TofuInnkeeper.BackLabel = "Back"
 
 #    TofuInnkeeper.TextIdBase
-#        Description: First of the 100 text IDs the module uses (the root page, then one per menu). The range must not be used by any npc_text row. Registered for Tofu Worldview: 900100 to 900199.
+#        Description: First of the 100 text IDs the module uses (the first page, then one per menu entry). The range must not be used by any npc_text row. Registered for Tofu Worldview: 900100 to 900199.
 #        Default:     900100
 
 TofuInnkeeper.TextIdBase = 900100
 
-###################################################################################################
-# MENUS
-#
-#    TofuInnkeeper.Menu.<id>.Label   Button text (required).
-#    TofuInnkeeper.Menu.<id>.Text    Paragraph at the top of the page the button opens (optional; the label is shown when empty).
-#    TofuInnkeeper.Menu.<id>.Order   Sort position among its siblings, lowest first (optional, default 100; ties sort by id).
-#    TofuInnkeeper.Menu.<id>.Icon    Button icon 0 to 20 (optional, default 0, chat bubble). 1 bag, 2 flight, 3 book, 4 and 5 cog, 6 coin bag, 7 talk, 8 tabard, 9 swords, 10 dot.
-#    TofuInnkeeper.Menu.<id>.Teleport    "map x y z orientation" (optional). The button teleports the player and closes the menu instead of opening a page, so Text and submenus are ignored (submenus are skipped with a warning).
-#    TofuInnkeeper.Menu.<id>.HideWithin  Yards (optional, default 0 = always shown). A teleport button is hidden from players on the destination map within this distance of the destination.
-#    TofuInnkeeper.Menu.<id>.Vendor  An npc_vendor entry (optional). The button opens that vendor list in Kreemo's vendor window (with his Repair buttons) and closes the menu instead of opening a page, so Text and submenus are ignored (submenus are skipped with a warning). The button is hidden while the list has no items. Cannot be combined with Teleport.
-#
-# An id is letters, digits, and underscores. A dot makes a submenu: news.systems is a button on the news page. Every page except the first gets a Back button.
-# Limits: 99 menus in total; 29 buttons on the first page, 31 on every other page. Problems (a missing Label, a missing parent) are logged as TofuInnkeeper warnings at load and the menu is skipped.
-###################################################################################################
+#    TofuInnkeeper.MenuFile
+#        Description: The YAML file that holds every menu button after the stock ones (pages with their text, teleports, and vendor buttons), in the order they appear. A plain file name is looked up in configs/modules; a full path is used as is. Start from tofu_innkeeper_menu.yml.dist (format described at its top); the build does not copy it, so create the live file once by hand. Read at startup and on .reload config; if the file is missing or broken at a reload, the previous menu stays, and at startup Kreemo then shows only his stock buttons.
+#                     Before 2026-12-06 the menus were TofuInnkeeper.Menu.<id>.<Field> keys in this file; such keys are now ignored with a warning.
+#        Default:     "tofu_innkeeper_menu.yml"
 
-# Ammunition: every vendor-bought arrow and bullet for levels 1 to 80 at stock prices (npc_vendor list 900043, custom SQL tofu_2026_11_22_06_kreemo_ammo_vendor in wow-tofuworld-internal). Shown right after Let me browse your goods.
-TofuInnkeeper.Menu.ammo.Label = "Ammunition"
-TofuInnkeeper.Menu.ammo.Order = 1
-TofuInnkeeper.Menu.ammo.Icon = 1
-TofuInnkeeper.Menu.ammo.Vendor = 900043
-
-# Guild Hub: the upper floor of the GM Island building, the same spot as the Pocket Portal (A.R.T.H.A.S) Guild Hub option. Hidden when the player is already within 300 yards of it.
-TofuInnkeeper.Menu.guildhub.Label = "Guild Hub"
-TofuInnkeeper.Menu.guildhub.Order = 5
-TofuInnkeeper.Menu.guildhub.Icon = 2
-TofuInnkeeper.Menu.guildhub.Teleport = "1 16228.407 16306.691 29.263594 6.263572"
-TofuInnkeeper.Menu.guildhub.HideWithin = 300
-
-TofuInnkeeper.Menu.news.Label = "What's new in Azeroth?"
-TofuInnkeeper.Menu.news.Order = 10
-TofuInnkeeper.Menu.news.Text = "Plenty, friend! The Tofu Worldview and the Tofu Challengers keep me well informed, and a good innkeeper always knows the gossip. What catches your ear?"
-
-TofuInnkeeper.Menu.news.systems.Label = "Systems"
-TofuInnkeeper.Menu.news.systems.Order = 1
-TofuInnkeeper.Menu.news.systems.Text = "How the world works around here."
-
-TofuInnkeeper.Menu.news.systems.playerbots.Label = "Playerbots"
-TofuInnkeeper.Menu.news.systems.playerbots.Order = 1
-
-TofuInnkeeper.Menu.news.systems.challenge.Label = "Challenge Mode"
-TofuInnkeeper.Menu.news.systems.challenge.Order = 2
-
-TofuInnkeeper.Menu.news.systems.progression.Label = "Individual Progression"
-TofuInnkeeper.Menu.news.systems.progression.Order = 3
-
-TofuInnkeeper.Menu.news.content.Label = "Content"
-TofuInnkeeper.Menu.news.content.Order = 2
-TofuInnkeeper.Menu.news.content.Text = "New treasures to chase, and old ones brought back."
-
-TofuInnkeeper.Menu.news.content.portal.Label = "Pocket Portal"
-TofuInnkeeper.Menu.news.content.portal.Order = 1
-
-TofuInnkeeper.Menu.news.content.guildhouse.Label = "Guild House"
-TofuInnkeeper.Menu.news.content.guildhouse.Order = 2
-
-TofuInnkeeper.Menu.news.content.tcg.Label = "TCG Items"
-TofuInnkeeper.Menu.news.content.tcg.Order = 3
-
-TofuInnkeeper.Menu.news.content.legendaries.Label = "Removed Legendaries"
-TofuInnkeeper.Menu.news.content.legendaries.Order = 4
-
-TofuInnkeeper.Menu.news.content.ah.Label = "Auction House"
-TofuInnkeeper.Menu.news.content.ah.Order = 5
-
-TofuInnkeeper.Menu.news.content.realmfirst.Label = "Realm First Restored"
-TofuInnkeeper.Menu.news.content.realmfirst.Order = 6
-
-TofuInnkeeper.Menu.news.content.retail.Label = "Retail Achievements and Mounts"
-TofuInnkeeper.Menu.news.content.retail.Order = 7
-
-TofuInnkeeper.Menu.news.content.holidays.Label = "Holiday Control"
-TofuInnkeeper.Menu.news.content.holidays.Order = 8
-
-TofuInnkeeper.Menu.news.features.Label = "Features"
-TofuInnkeeper.Menu.news.features.Order = 3
-TofuInnkeeper.Menu.news.features.Text = "Conveniences the guilds have arranged for travelers like you."
-
-TofuInnkeeper.Menu.news.features.combos.Label = "All Race-Racial-Class Combo"
-TofuInnkeeper.Menu.news.features.combos.Order = 1
-
-TofuInnkeeper.Menu.news.features.dkskip.Label = "Optional DK Starting Zone Skip"
-TofuInnkeeper.Menu.news.features.dkskip.Order = 2
-
-TofuInnkeeper.Menu.news.features.scaling.Label = "Dynamic Dungeon Scaling, all to 5->10 people"
-TofuInnkeeper.Menu.news.features.scaling.Order = 3
-
-TofuInnkeeper.Menu.news.features.xprates.Label = "Custom Individual XP Rates"
-TofuInnkeeper.Menu.news.features.xprates.Order = 4
-
-TofuInnkeeper.Menu.news.features.tracking.Label = "Free Mining/Herbalism Tracking"
-TofuInnkeeper.Menu.news.features.tracking.Order = 5
-
-TofuInnkeeper.Menu.news.features.autofish.Label = "Auto-Fishing"
-TofuInnkeeper.Menu.news.features.autofish.Order = 6
-
-TofuInnkeeper.Menu.news.features.flying.Label = "Flying in Old World"
-TofuInnkeeper.Menu.news.features.flying.Order = 7
-
-TofuInnkeeper.Menu.news.features.nocd.Label = "No Crafting CDs"
-TofuInnkeeper.Menu.news.features.nocd.Order = 8
+TofuInnkeeper.MenuFile = "tofu_innkeeper_menu.yml"
