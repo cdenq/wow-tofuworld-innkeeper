@@ -25,6 +25,7 @@
 #include "WorldScript.h"
 #include "WorldSession.h"
 
+#include "tofu_innkeeper_api.h"
 #include "tofu_innkeeper_menu.h"
 
 #include <fstream>
@@ -80,6 +81,18 @@ namespace TofuInnkeeper
     {
         std::lock_guard<std::mutex> guard(sStateLock);
         return sState;
+    }
+
+    // tofu_innkeeper_api.h: the loaded menu, read only, for other modules.
+    MenuSnapshot GetMenuSnapshot()
+    {
+        MenuSnapshot snapshot;
+        if (std::shared_ptr<State const> state = GetState())
+        {
+            snapshot.generation = state->generation;
+            snapshot.tree = state->menu;
+        }
+        return snapshot;
     }
 
     std::string MenuPath()
