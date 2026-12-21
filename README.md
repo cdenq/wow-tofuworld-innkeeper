@@ -49,6 +49,6 @@ The format is described at the top of `conf/tofu_innkeeper_menu.yml.dist`. It is
 
 ## Check
 
-- Server.log at startup, with the shipped menu file: `TofuInnkeeper: loaded menu from configs/modules/tofu_innkeeper_menu.yml: 25 entries (23 pages, 1 teleports, 1 vendors, 3 on the root page), text IDs 900100 to 900125, 0 warning(s).`
+- Server.log at startup, with the shipped menu file: `TofuInnkeeper: loaded menu from configs/modules/tofu_innkeeper_menu.yml: 2 entries (0 pages, 1 teleports, 1 vendors, 2 on the root page), text IDs 900100 to 900102, 0 warning(s).`
 - SQL (acore_world): `SELECT entry, name, subname, npcflag, ScriptName FROM creature_template WHERE entry = 900003;` = 900003, Kreemo, Innkeeper, 69761, npc_tofu_innkeeper.
-- In game: Kreemo shows the greeting with Make this inn your home., Let me browse your goods., Let me see your in-stock ammunition., Guild Hub (away from the hub), and What's new in Azeroth?; the ammunition button opens the 14 arrows and bullets with the Repair buttons; What's new opens Systems, Content, Features, and Back, each listing its entries; Make this inn your home. asks to bind the hearthstone there.
+- In game: Kreemo shows the greeting with Make this inn your home., Let me browse your goods., Let me see your in-stock ammunition., and Guild Hub (away from the hub); the ammunition button opens the 14 arrows and bullets with the Repair buttons; Make this inn your home. asks to bind the hearthstone there.
