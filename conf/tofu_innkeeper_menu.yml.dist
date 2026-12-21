@@ -185,7 +185,7 @@
             - "Flying in the Old World":
                 text: "The skies over Kalimdor and the Eastern Kingdoms are open at last. Any rider with the right training can take wing.$B$BFlying mounts work everywhere in Eastern Kingdoms and Kalimdor once you know Cold Weather Flying (1,000 gold at level 77 from Rushbee Sooka); without it you get You can't use that here. Your bots fly when you may."
             - "Flight Paths and Speed":
-                text: "The gryphon masters have pooled their maps, and everyone walks with a lighter step.$B$BEvery character knows every flight path. Flights can be made instant: talk to the flight master to switch it. Players and NPCs move 30% faster than stock."
+                text: "The gryphon masters want to see your face before they fly you anywhere, but they gladly seat your whole party. And everyone walks with a lighter step.$B$BFlight paths are learned by visiting flight masters, and your altbots learn each one with you. Talk to a flight master to turn instant flight on or off; each character's choice is remembered. On: you arrive at once, alone. Off: your altbots fly with you, each pays its own fare, and you cover what they lack. Players and NPCs move 30% faster than stock."
             - "Random Mount":
                 text: "Can't decide which mount to ride? Let fate choose from your finest.$B$BEvery character with riding learns Random Mount (a random flyer where you can fly, a random ground mount elsewhere) and Random Ground Mount. Both pick among your fastest mounts, dismount you if you are mounted, and are instant with no global cooldown. Handy macro: /cast [mod:shift] Random Ground Mount; Random Mount."
             - "/castat":
