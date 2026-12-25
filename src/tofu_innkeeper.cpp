@@ -4,7 +4,7 @@
  * Kreemo <Innkeeper>, creature entry 900003, ScriptName npc_tofu_innkeeper.
  * Root page: the greeting, the stock innkeeper buttons (bind hearthstone, vendor when the creature has npc_vendor rows, Hallow's End trick-or-treat), then the menu buttons.
  * Menu buttons come from the YAML file tofu_innkeeper_menu.yml in configs/modules (conf key TofuInnkeeper.MenuFile; format at the top of conf/tofu_innkeeper_menu.yml.dist), in file order.
- * A teleport button closes the menu and teleports the player; it is hidden from players already within hide_within yards of the destination.
+ * A teleport button closes the menu and teleports the player; it is hidden from players already within hide_within yards of the destination, and from Exiled characters (mod-challenge-modes, asked through mod-pocket-portal) when it leads to GM Island.
  * A vendor button opens an npc_vendor list (a multivendor list, which needs no creature_template row) in Kreemo's own vendor window, with his Repair buttons; it is hidden while that list has no items.
  * The conf and the menu file are read at startup and on .reload config, so menus change live without a rebuild or restart. If the menu file is missing or broken at a reload, the previous menu stays.
  * Page text is pushed to the client with SMSG_NPC_TEXT_UPDATE right before each menu is sent, which overwrites the client's cached copy of that text ID, so players never need to delete their Cache folder.
@@ -27,6 +27,11 @@
 
 #include "tofu_innkeeper_api.h"
 #include "tofu_innkeeper_menu.h"
+
+#if __has_include("pocketportal.h")
+#include "pocketportal.h"
+#define TOFU_HAS_POCKET_PORTAL
+#endif
 
 #include <fstream>
 #include <memory>
@@ -185,6 +190,10 @@ namespace TofuInnkeeper
 
     bool IsHiddenFor(Player* player, Node const& node)
     {
+#ifdef TOFU_HAS_POCKET_PORTAL
+        if (node.kind == Kind::Teleport && PocketPortal::IsClosedTo(player, node.mapId, node.x, node.y, node.z))
+            return true;
+#endif
         return node.kind == Kind::Teleport && node.hideWithin > 0.0f && player->GetMapId() == node.mapId && player->IsWithinDist3d(node.x, node.y, node.z, node.hideWithin);
     }
 
